@@ -16,10 +16,10 @@ services:
     - ${IP}:${ext_man1port}:${int_man1port}
     - ${IP}:${ext_man2port}:${ext_man2port}
   tmpfs:
-    - /opt/omd/sites/cmk/tmp:uid=1000,gid=1000
+    - /opt/omd/sites/db/tmp:uid=1000,gid=1000
   volumes:
     - sites:/omd/sites
-    - mibs:/omd/sites/cmk/local/share/check_mk/mibs
+    - mibs:/omd/sites/db/local/share/check_mk/mibs
     - backups:/omd/backups
     - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
   restart: unless-stopped
@@ -28,15 +28,31 @@ services:
     # (stunnel only matters for SSL sites; automation-helper is not part of
     # the core check set). Checking only the services that must be running
     # for a working instance avoids a permanently unhealthy container.
+    #
+    # `omd status` derives apache's state from its PID FILE, not from a live
+    # socket, so a stale PID left in the site tmp directory makes it report
+    # "apache: running" while nothing is listening.  The healthcheck must
+    # therefore assert that apache actually SERVES on its TCP port, and must
+    # try to restart it when it does not.
+    #
+    # The site tmp directory must live on tmpfs so a stale PID can never
+    # survive a host reboot.  It used to be mounted at the wrong site id
+    # (/opt/omd/sites/cmk/tmp while CMK_SITE_ID=db), which left the real
+    # site tmp on the persistent volume - the stale apache.pid outlived the
+    # Dec 9 reboot, apache never started, and this healthcheck stayed green
+    # through the whole outage (monitor.echoinggreen.net returned 502).
     test:
       - CMD-SHELL
       - >-
         omd status > /tmp/.hc_omd 2>&1 || true;
-        grep -q 'apache: *running' /tmp/.hc_omd &&
         grep -q 'nagios: *running' /tmp/.hc_omd &&
-        grep -q 'agent-receiver: *running' /tmp/.hc_omd
+        grep -q 'agent-receiver: *running' /tmp/.hc_omd &&
+        ( curl -sf -o /dev/null --max-time 5 http://127.0.0.1:5000/ ||
+          ( su - db -c 'omd restart apache' >/dev/null 2>&1 &&
+            sleep 5 &&
+            curl -sf -o /dev/null --max-time 5 http://127.0.0.1:5000/ ) )
     interval: 60s
-    timeout: 30s
+    timeout: 60s
     retries: 3
     start_period: 120s
 

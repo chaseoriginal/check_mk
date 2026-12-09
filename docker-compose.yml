@@ -19,7 +19,7 @@ services:
     - /opt/omd/sites/db/tmp:uid=1000,gid=1000
   volumes:
     - sites:/omd/sites
-    - mibs:/omd/sites/db/local/share/check_mk/mibs
+    - mibs:/omd/sites/cmk/local/share/check_mk/mibs
     - backups:/omd/backups
     - /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro
   restart: unless-stopped
